@@ -237,6 +237,8 @@ public sealed class HistoryRollupTests : IDisposable
 
         var job = new Services.HistoryRollupJob(_services.GetRequiredService<HistoryStore>(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<Services.HistoryRollupJob>.Instance);
+        // A connection that exists: the job also sweeps away history whose connection is gone.
+        await _services.GetRequiredService<ConfigStore>().SaveConnectionAsync(new Connection { Id = "nas", Provider = "http", Name = "NAS" });
         await InsertAsync("nas", "temp_c", (HourOf(DateTimeOffset.UtcNow.AddDays(-10)) + 60, 5));
 
         await job.RunAsync(default);
@@ -374,6 +376,8 @@ public sealed class HistoryRollupTests : IDisposable
         Assert.NotEmpty(await SummariesAsync());
 
         await config.DeleteConnectionAsync(connection.Id);
+        // Purged after the delete rather than in it (issue #109): see ConnectionPurgeTests.
+        await History().PurgeConnectionAsync(connection.Id);
 
         Assert.Empty(await SummariesAsync());
     }

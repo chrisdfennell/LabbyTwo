@@ -33,6 +33,12 @@ public sealed class HistoryRollupJob(HistoryStore history, ILogger<HistoryRollup
 
     public async Task RunAsync(CancellationToken ct)
     {
+        // First, so a deleted connection's readings are not folded into summaries only to
+        // be deleted with them. Normally nothing: deletes purge their own history.
+        var orphaned = await history.PurgeOrphansAsync(ct);
+        if (orphaned > 0)
+            log.LogInformation("Removed {Rows} row(s) of history left by deleted connections", orphaned);
+
         var result = await history.RollupAsync(Budget, ct);
         await history.PruneAsync(ct);
 
