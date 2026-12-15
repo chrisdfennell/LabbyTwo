@@ -91,11 +91,13 @@ public sealed class Deletions(ConfigStore config, NotesStore notes, UndoService 
             .Select(widget => (Widget: widget.Id, Connection: widget.ConnectionId!))
             .ToList();
 
-        await config.DeleteConnectionsAsync(ids, ct);
-
         // Not before the undo has lapsed, so an undo brings the history back as well; and
         // in batches, in the background, because weeks of it is minutes of work on a busy NAS.
+        // Queued before the delete, so the rollup's orphan sweep never sees these as orphans
+        // in between; if the delete then fails, the purge finds them still there and stops.
         _ = history.PurgeLater(ids, PurgeDelay);
+
+        await config.DeleteConnectionsAsync(ids, ct);
 
         var one = connections.Count == 1;
 
