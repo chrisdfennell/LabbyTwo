@@ -33,7 +33,7 @@ public sealed class DeletionsTests : IDisposable
         _config = _services.GetRequiredService<ConfigStore>();
         _notes = new NotesStore(_services.GetRequiredService<Db>());
         _undo = new UndoService();
-        _deletions = new Deletions(_config, _notes, _undo);
+        _deletions = new Deletions(_config, _notes, _undo, _services.GetRequiredService<HistoryStore>());
     }
 
     public void Dispose() => TestHost.Teardown(_services, _directory);
@@ -151,17 +151,29 @@ public sealed class DeletionsTests : IDisposable
             Assert.Equal(name, widgets.Single(w => w.Id == $"w-{name}").ConnectionId);
     }
 
+    /// <summary>
+    /// The history is purged only once the undo has lapsed (issue #109), so an undo is
+    /// whole: the connection comes back with every reading it had, and the toast no longer
+    /// has to warn that it will not.
+    /// </summary>
     [Fact]
-    public async Task DeletingAConnectionSaysWhatUndoCannotBringBack()
+    public async Task UndoingAConnectionDeleteBringsItsHistoryBackToo()
     {
         var connection = new Connection { Id = "c", Provider = "http", Name = "NAS" };
         await _config.SaveConnectionAsync(connection);
+        var history = _services.GetRequiredService<HistoryStore>();
+        await history.RecordAsync("c", new Dictionary<string, double> { ["disk_percent"] = 80 }, default);
 
         await _deletions.ConnectionAsync(connection);
 
         var offer = _undo.Current();
         Assert.NotNull(offer);
         Assert.Contains("NAS", offer.Description);
-        Assert.False(string.IsNullOrWhiteSpace(offer.Caveat));
+        Assert.Null(offer.Caveat);
+
+        Assert.True(await _undo.UndoAsync());
+        // What the delayed purge does when it finally runs: nothing, the connection is back.
+        Assert.Equal(0, await history.PurgeConnectionAsync("c"));
+        Assert.NotEmpty(await history.LatestAsync("c", TimeSpan.FromDays(1)));
     }
 }

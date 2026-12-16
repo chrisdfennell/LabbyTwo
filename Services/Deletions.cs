@@ -12,7 +12,7 @@ namespace LabbyTwo.Services;
 /// loose. Written at each call site, those details would be got right once and then drift
 /// the first time somebody changes what a delete cascades to.
 /// </summary>
-public sealed class Deletions(ConfigStore config, NotesStore notes, UndoService undo)
+public sealed class Deletions(ConfigStore config, NotesStore notes, UndoService undo, HistoryStore history)
 {
     public Task WidgetAsync(Widget widget, CancellationToken ct = default) => WidgetAsync(widget, "", ct);
 
@@ -91,8 +91,13 @@ public sealed class Deletions(ConfigStore config, NotesStore notes, UndoService 
             .Select(widget => (Widget: widget.Id, Connection: widget.ConnectionId!))
             .ToList();
 
-        foreach (var connection in connections)
-            await config.DeleteConnectionAsync(connection.Id, ct);
+        // Not before the undo has lapsed, so an undo brings the history back as well; and
+        // in batches, in the background, because weeks of it is minutes of work on a busy NAS.
+        // Queued before the delete, so the rollup's orphan sweep never sees these as orphans
+        // in between; if the delete then fails, the purge finds them still there and stops.
+        _ = history.PurgeLater(ids, PurgeDelay);
+
+        await config.DeleteConnectionsAsync(ids, ct);
 
         var one = connections.Count == 1;
 
@@ -113,15 +118,15 @@ public sealed class Deletions(ConfigStore config, NotesStore notes, UndoService 
                     if (widgets.FirstOrDefault(widget => widget.Id == widgetId) is { } widget)
                         await config.SaveWidgetAsync(widget with { ConnectionId = connectionId }, token);
                 }
-            },
-            // Said out loud because it is the one thing here that undo cannot deliver. The
-            // samples and status events go with the connection and are not captured: a
-            // month of history for twenty connections is not something to hold in memory
-            // against a twelve-second maybe.
-            caveat: one
-                ? "Its recorded history is not coming back."
-                : "Their recorded history is not coming back.");
+            });
     }
+
+    /// <summary>
+    /// The undo window, and time on top for an undo that is still waiting on the database
+    /// when the window closes. A restore that lands later still stops the purge at its next
+    /// batch; it just finds some of the history gone.
+    /// </summary>
+    internal static readonly TimeSpan PurgeDelay = UndoService.Window + TimeSpan.FromSeconds(30);
 
     private static string Describe(string kind, string name) =>
         name is { Length: > 0 }

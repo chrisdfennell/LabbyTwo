@@ -148,22 +148,34 @@ public sealed class ConfigStore(Db db, IDataProtectionProvider protection, IServ
         Invalidate();
     }
 
-    public async Task DeleteConnectionAsync(string id, CancellationToken ct = default)
+    public Task DeleteConnectionAsync(string id, CancellationToken ct = default) =>
+        DeleteConnectionsAsync([id], ct);
+
+    /// <summary>
+    /// Deletes connections in one short transaction, so a bulk delete that fails deletes
+    /// nothing. Their history is not touched: it can be weeks of rows, and deleting those
+    /// here held the write lock long enough to lock out everything else (issue #109).
+    /// <see cref="HistoryStore.PurgeLater"/> removes it in batches afterwards.
+    /// </summary>
+    public async Task DeleteConnectionsAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default)
     {
         await using var connection = await db.OpenAsync(ct);
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
         var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
         // Widgets bound to it lose the binding rather than vanishing, so the user sees
         // "connection missing" on the card instead of a silently emptier dashboard.
         cmd.CommandText = """
             DELETE FROM connections WHERE id = $id;
             UPDATE widgets SET connection_id = NULL WHERE connection_id = $id;
-            DELETE FROM samples WHERE connection_id = $id;
-            DELETE FROM samples_hourly WHERE connection_id = $id;
-            DELETE FROM status_events WHERE connection_id = $id;
-            DELETE FROM history_policy WHERE connection_id = $id;
             """;
-        cmd.Parameters.AddWithValue("$id", id);
-        await cmd.ExecuteNonQueryAsync(ct);
+        var id = cmd.Parameters.Add("$id", SqliteType.Text);
+        foreach (var each in ids)
+        {
+            id.Value = each;
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
         Invalidate();
     }
 

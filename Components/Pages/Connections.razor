@@ -9,6 +9,7 @@
 @inject AppSettingsStore AppSettings
 @inject NavigationManager Nav
 @inject AlertService Alerts
+@using Microsoft.Data.Sqlite
 
 <PageTitle>Connections · LabbyTwo</PageTitle>
 
@@ -79,6 +80,14 @@
    list, because the moment it is useful is the moment the list is short. *@
 <DiscoveredServices Connections="_connections" LookOnOpen="Discover" OnAdd="AddDiscovered" />
 
+@if (_deleteProblem is not null)
+{
+    <div class="alert alert-warning d-flex align-items-center" role="alert">
+        <span class="flex-grow-1">@_deleteProblem</span>
+        <button type="button" class="btn-close" aria-label="Dismiss" @onclick="() => _deleteProblem = null"></button>
+    </div>
+}
+
 @if (_connections.Count == 0)
 {
     <div class="empty-state">
@@ -125,7 +134,7 @@ else
                     }
                 </div>
 
-                <button class="btn btn-sm btn-outline-danger" @onclick="() => _confirmDeleteSelected = true">Delete</button>
+                <button class="btn btn-sm btn-outline-danger" disabled="@_deleting" @onclick="() => _confirmDeleteSelected = true">Delete</button>
                 <button class="btn btn-sm btn-link ms-auto" @onclick="() => _selected.Clear()">Clear selection</button>
             </div>
         }
@@ -268,7 +277,7 @@ else
                                 <button class="btn btn-sm btn-outline-secondary" title="Duplicate"
                                         aria-label="Duplicate @connection.Name"
                                         @onclick="() => Duplicate(connection)">⧉</button>
-                                <button class="btn btn-sm btn-outline-danger" @onclick="() => _confirmDelete = connection">✕</button>
+                                <button class="btn btn-sm btn-outline-danger" disabled="@_deleting" @onclick="() => _confirmDelete = connection">✕</button>
                             </div>
                         </td>
                     </tr>
@@ -465,9 +474,39 @@ else
         _confirmDeleteSelected = false;
         // One call, so twenty deletions are one row on the undo bar rather than nineteen
         // that have already scrolled past.
-        await Deletions.ConnectionsAsync(Selected);
-        _selected.Clear();
+        if (await TryDeleteAsync([.. Selected]))
+            _selected.Clear();
         await LoadAsync();
+    }
+
+    private bool _deleting;
+    private string? _deleteProblem;
+
+    /// <summary>
+    /// One delete at a time, off the render thread, and a busy database said in words
+    /// rather than an exception that takes the whole page down (issue #109). The delete is
+    /// one transaction, so when it fails nothing was deleted and trying again is safe.
+    /// </summary>
+    private async Task<bool> TryDeleteAsync(IReadOnlyCollection<Connection> connections)
+    {
+        if (_deleting)
+            return false;
+        _deleting = true;
+        _deleteProblem = null;
+        try
+        {
+            await Task.Run(() => Deletions.ConnectionsAsync(connections));
+            return true;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6) // SQLITE_BUSY, SQLITE_LOCKED
+        {
+            _deleteProblem = "The database is busy, so nothing was deleted. Try again in a moment.";
+            return false;
+        }
+        finally
+        {
+            _deleting = false;
+        }
     }
 
     private string Name(string id) =>
@@ -723,9 +762,10 @@ else
 
     private async Task DeleteAsync()
     {
-        if (_confirmDelete is not null)
-            await Deletions.ConnectionAsync(_confirmDelete);
+        var connection = _confirmDelete;
         _confirmDelete = null;
+        if (connection is not null)
+            await TryDeleteAsync([connection]);
     }
 
     private void OnChanged() => _ = InvokeAsync(async () =>
