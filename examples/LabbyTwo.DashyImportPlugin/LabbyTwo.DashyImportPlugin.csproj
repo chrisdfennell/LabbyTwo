@@ -17,7 +17,7 @@
          Match the host's version. A package the host does NOT have is different — that
          one you do have to copy into the plugins folder yourself, because there is no
          NuGet restore at runtime. -->
-    <PackageReference Include="YamlDotNet" Version="18.1.0" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" PrivateAssets="all" ExcludeAssets="runtime" />
   </ItemGroup>
 
 </Project>
