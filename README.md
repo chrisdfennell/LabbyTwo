@@ -1,5 +1,7 @@
 # LabbyTwo ◆
 
+[![Downloads, newest release, stars and license](https://chrisdfennell.github.io/img/badges/repo/LabbyTwo.svg)](https://github.com/chrisdfennell/LabbyTwo/releases)
+
 A home lab start page where **nothing is hardcoded**. Tabs, what's on them, and everything
 it talks to are all added from the web interface and stored in one SQLite file. There is
 no config file to edit, no image to rebuild, and no restart.
